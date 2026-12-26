@@ -1,0 +1,109 @@
+services:
+  product-service:
+    build: ./product-service
+    ports:
+      - "8500:8500"
+    environment:
+      APP_NAME: product-service
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_KEY: ${PRODUCT_APP_KEY}
+      LOG_CHANNEL: stderr
+      DB_CONNECTION: mysql
+      DB_HOST: product-db          # nama service, BUKAN localhost
+      DB_PORT: 3306
+      DB_DATABASE: ${PRODUCT_DB_NAME}
+      DB_USERNAME: ${PRODUCT_DB_USER}
+      DB_PASSWORD: ${PRODUCT_DB_PASSWORD}
+      SESSION_DRIVER: array
+      CACHE_STORE: file
+      QUEUE_CONNECTION: sync
+      PHP_CLI_SERVER_WORKERS: 4
+    depends_on:
+      product-db:
+        condition: service_healthy   # tunggu MySQL benar-benar siap
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8500/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+  product-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${PRODUCT_DB_NAME}
+      MYSQL_USER: ${PRODUCT_DB_USER}
+      MYSQL_PASSWORD: ${PRODUCT_DB_PASSWORD}
+    ports:
+      - "3310:3306"   # opsional: untuk dibuka dari DBeaver/TablePlus
+    volumes:
+      - product-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+  cart-service:
+    build: ./cart-service
+    ports:
+      - "3002:8081"   # 8081 di laptop sudah dipakai container lain
+    environment:
+      PORT: 8081
+      REDIS_ADDR: cart-redis:6379
+      PRODUCT_SERVICE_URL: http://product-service:8500
+    depends_on:
+      cart-redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  cart-redis:
+    image: redis:7-alpine
+    # appendonly: data cart tetap ada walau container restart
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - cart-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  order-service:
+    build: ./product-service/order-service
+    ports:
+      - "3001:3000"
+    environment:
+      PORT: 3000
+      DB_HOST: order-db
+      DB_PORT: 5432
+      DB_NAME: ${ORDER_DB_NAME}
+      DB_USER: ${ORDER_DB_USER}
+      DB_PASSWORD: ${ORDER_DB_PASSWORD}
+      PRODUCT_SERVICE_URL: http://product-service:8500   # nama service Laravel
+    depends_on:
+      order-db:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+  order-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${ORDER_DB_NAME}
+      POSTGRES_USER: ${ORDER_DB_USER}
+      POSTGRES_PASSWORD: ${ORDER_DB_PASSWORD}
+    ports:
+      - "5433:5432"   # opsional: untuk dibuka dari DBeaver/TablePlus
+    volumes:
+      - order-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ORDER_DB_USER} -d ${ORDER_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+volumes:
+  product-db-data:
+  cart-redis-data:
+  order-db-data:
